@@ -173,7 +173,7 @@ code{background:var(--court2);padding:1px 5px;border-radius:5px;font-size:13px}
 </div></nav>
 <div class="sheet" id="sheet" onclick="if(event.target===this)closeSheet()"><div class="panel" id="panel" role="dialog" aria-modal="true"></div></div>
 <div class="toast" id="toast" role="status"></div>
-<script src="core.js?v=1.3"></script>
+<script src="core.js?v=1.3.1"></script>
 <script>
 'use strict';
 const C = window.LockCore;
@@ -423,11 +423,8 @@ function defenseTable(){
 /* ---------- Moves: free agents, trending, add/drop ---------- */
 let MV = { pos: 'All', sort: 'ros', show: 15 };
 const sleeperLeague = () => `https://sleeper.com/leagues/${CFG.leagueId}/players`;
-// opens the Sleeper app (Android: straight into the app; elsewhere: sleeper.com, which the app also claims)
-function sleeperLink(path){
-  const web = `https://sleeper.com/leagues/${CFG.leagueId}/${path||'matchup'}`;
-  return /android/i.test(navigator.userAgent) ? `intent://${web.replace('https://','')}#Intent;scheme=https;package=com.sleeperbot;S.browser_fallback_url=${encodeURIComponent(web)};end` : web;
-}
+// plain sleeper.com link: Android opens the Sleeper app if "Open supported links" is on, otherwise the Sleeper website
+function sleeperLink(path){ return `https://sleeper.com/leagues/${CFG.leagueId}/${path||'matchup'}`; }
 const sleeperBtn = (cls) => `<a class="btn${cls||''}" style="text-decoration:none" href="${sleeperLink('matchup')}" onclick="event.stopPropagation()">Open Sleeper</a>`;
 function faRow(v, extra){
   const st = v.s, hot = st.l14n >= 3 && st.l14 > st.avg * 1.12, mins = v.minTrend >= 3;

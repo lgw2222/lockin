@@ -136,6 +136,24 @@ label.f{display:block;margin:14px 0 6px;font-weight:600;font-size:15px}
   background:var(--court2);border:1px solid var(--line);border-radius:12px;padding:10px 14px;max-width:92vw;font-size:14px;display:none}
 .spin{display:inline-block;width:14px;height:14px;border:2px solid var(--muted);border-top-color:transparent;border-radius:50%;animation:sp 0.8s linear infinite;vertical-align:-2px}
 @keyframes sp{to{transform:rotate(360deg)}}
+.g.soft{color:var(--lock)} .g.tough{color:var(--warn)}
+.tag{display:inline-block;font:600 12px var(--cond);padding:1px 7px;border-radius:6px;letter-spacing:.3px;vertical-align:1px}
+.t-soft{background:rgba(59,224,176,.15);color:var(--lock)} .t-tough{background:rgba(255,93,108,.15);color:var(--warn)} .t-avg{background:var(--court2);color:var(--muted)}
+.t-hot{background:rgba(255,122,89,.15);color:var(--live)} .t-info{background:rgba(127,168,255,.15);color:var(--info)}
+.mv{background:var(--court);border:1px solid var(--line);border-radius:14px;padding:12px 14px;margin-bottom:10px}
+.mv .sw2{display:grid;grid-template-columns:1fr auto 1fr;gap:8px;align-items:center}
+.mv .arrow{font:700 20px var(--cond);color:var(--muted)}
+.mv .nm{font-size:18px}
+.pl{display:flex;align-items:center;gap:10px;padding:10px 0;border-bottom:1px solid var(--line);cursor:pointer}
+.pl:last-child{border-bottom:0}
+.pl .who{flex:1;min-width:0}
+.pl .val{text-align:right;font-variant-numeric:tabular-nums}
+.pl .val b{font:700 20px var(--cond)}
+.pl .val div{font-size:12px;color:var(--muted)}
+.list{background:var(--court);border:1px solid var(--line);border-radius:14px;padding:2px 14px}
+.chips{display:flex;gap:6px;overflow-x:auto;padding-bottom:4px;margin-bottom:10px}
+.chips button{flex:none;background:var(--court);border:1px solid var(--line);border-radius:18px;padding:5px 12px;font:600 14px var(--cond);color:var(--muted)}
+.chips button[aria-pressed=true]{background:var(--court2);color:var(--text);border-color:var(--info)}
 code{background:var(--court2);padding:1px 5px;border-radius:5px;font-size:13px}
 </style>
 </head>
@@ -149,6 +167,7 @@ code{background:var(--court2);padding:1px 5px;border-radius:5px;font-size:13px}
 <nav class="tabs" aria-label="Sections"><div class="in" role="tablist">
   <button role="tab" data-t="decide" aria-selected="true" onclick="tab('decide')">Lock-ins<span id="lockDot"></span></button>
   <button role="tab" data-t="roster" aria-selected="false" onclick="tab('roster')">Roster</button>
+  <button role="tab" data-t="moves" aria-selected="false" onclick="tab('moves')">Moves</button>
   <button role="tab" data-t="alerts" aria-selected="false" onclick="tab('alerts')">Alerts</button>
   <button role="tab" data-t="settings" aria-selected="false" onclick="tab('settings')">Settings</button>
 </div></nav>
@@ -190,7 +209,9 @@ function analyzeAll(){ const ctx = { risk: CFG.risk, locks: lockMap() }; D.playe
 async function refresh(manual){
   if (busy) return; busy = true; $('#refreshBtn').innerHTML = '<span class="spin"></span>';
   try {
-    D = await C.load(CFG, cache); ERR = '';
+    const v = C.etDate(new Date()) + '-' + new Date().getHours();
+    D = await C.load(Object.assign({}, CFG, { dailyUrl: 'data/daily.json?v=' + v }), cache); ERR = '';
+    try { D.moves = C.moves(D); } catch (e) { console.warn(e); D.moves = null; }
     analyzeAll(); checkAlerts();
   } catch (e) { ERR = e.message || String(e); }
   busy = false; $('#refreshBtn').textContent = 'Refresh';
@@ -240,7 +261,7 @@ function render(){
   if (T === 'alerts') return m.innerHTML = alertsView();
   if (ERR && !D) return m.innerHTML = `<div class="err"><b>Couldn\u2019t load your league.</b><br>${esc(ERR)}</div><button class="btn" onclick="tab('settings')">Open settings</button>`;
   if (!D) return;
-  m.innerHTML = (ERR ? `<div class="err">Last update failed: ${esc(ERR)}. Showing the previous numbers.</div>` : '') + (T === 'roster' ? rosterView() : decideView());
+  m.innerHTML = (ERR ? `<div class="err">Last update failed: ${esc(ERR)}. Showing the previous numbers.</div>` : '') + (T === 'roster' ? rosterView() : T === 'moves' ? movesView() : decideView());
 }
 function renderBoard(){
   const n = (ls.get('locks')||{}); const dot = D ? D.players.filter(p => p.starter && p.a && p.a.status === 'lock').length : 0;
@@ -250,7 +271,8 @@ function renderBoard(){
   const side = (x, r) => x ? `<div class="side${r?' r':''}"><div class="id">${x.avatar?`<img class="av" alt="" src="${avatar(x.avatar)}">`:'<span class="av"></span>'}<div style="min-width:0"><div class="tn">${esc(x.name)}</div><div class="rec">${esc(x.record)}</div></div></div><span class="pts">${f1(x.points)}</span></div>` : '<div></div>';
   $('#score').innerHTML = `${side(D.me)}<div class="vs">vs</div>${side(D.opp,1)}`;
   const s = D.days[0], e = D.days[6];
-  $('#wkLine').textContent = `Week ${D.week} · ${md(s)}–${md(e)} · updated ${new Date(D.loadedAt).toLocaleTimeString('en-US',{hour:'numeric',minute:'2-digit'})}`;
+  $('#wkLine').textContent = `Week ${D.week} · ${md(s)}–${md(e)} · updated ${new Date(D.loadedAt).toLocaleTimeString('en-US',{hour:'numeric',minute:'2-digit'})}` +
+    (D.daily ? ` · stats thru ${md(D.daily.through || D.daily.day)}` : '');
 }
 
 const STAT = {
@@ -285,7 +307,23 @@ function gameChip(g, prev){
   const lab = `${dname(g.date)} ${g.home?'vs':'@'} ${esc(g.opp)}`;
   if (g.state === 'post') return `<span class="g">${lab} · ${g.dnp?'DNP':f1(g.fp)}</span>`;
   if (g.state === 'in') return `<span class="g live">${lab} · ${f1(g.fp||0)} live</span>`;
-  return `<span class="g${b2b?' b2b':''}">${lab} ${new Date(g.start).toLocaleTimeString('en-US',{hour:'numeric',minute:'2-digit'})}${b2b?' · back-to-back':''}</span>`;
+  const mu = g.mu && g.mu.label !== 'avg' ? g.mu.label : '';
+  return `<span class="g${b2b?' b2b':''}${mu?' '+mu:''}">${lab} ${new Date(g.start).toLocaleTimeString('en-US',{hour:'numeric',minute:'2-digit'})}${mu?` · ${mu} D`:''}${b2b?' · back-to-back':''}</span>`;
+}
+const GRP = { G: 'guards', F: 'forwards', C: 'centers' };
+const ordn = n => C.ord(n);
+function muTag(mu){ if (!mu) return ''; return `<span class="tag t-${mu.label}">${mu.label==='soft'?'Soft D':mu.label==='tough'?'Tough D':'Avg D'}</span>`; }
+function muLine(g){
+  const mu = g.mu; if (!mu) return `${g.home?'vs':'@'} ${esc(g.opp)}`;
+  const pct = Math.round((mu.factor-1)*100);
+  return `${g.home?'vs':'@'} <b>${esc(g.opp)}</b> (${pct>=0?'+':''}${pct}% to ${GRP[mu.group]||'his spot'}, ${ordn(mu.rank)} easiest)`;
+}
+function matchupWhy(rest){
+  const pre = (rest||[]).filter(g => g.state === 'pre'); if (!pre.length || !pre.some(g => g.mu)) return '';
+  let t = ` Rest of his week: ${pre.map(muLine).join(', ')}.`;
+  const vs = pre.filter(g => g.vs && g.vs.n >= 2);
+  if (vs.length) t += ' ' + vs.map(g => `He\u2019s averaged <b>${f1(g.vs.avg)}</b> in ${g.vs.n} games vs ${esc(g.opp)}.`).join(' ');
+  return t;
 }
 function card(p){
   const a = p.a, [lab, cls, ds] = (STAT[a.status]||STAT.decide)(a);
@@ -295,7 +333,7 @@ function card(p){
   if (a.status === 'waiting'){
     big = a.expectedWeek != null ? `${f1(a.expectedWeek)}<small>expected</small>` : '–';
     ctx = `${p.week.length} game${p.week.length>1?'s':''} this week<br>first: <b>${tm(p.week[0].start)}</b>`;
-    why = a.stats ? `Averaging <b>${f1(a.stats.avg)}</b> this season (last 5: ${f1(a.stats.l5)}). The more games he has, the pickier you can be.` : 'No games yet this season to go on.';
+    why = (a.stats ? `Averaging <b>${f1(a.stats.avg)}</b> this season (last 5: ${f1(a.stats.l5)}). The more games he has, the pickier you can be.` : 'No games yet this season to go on.') + matchupWhy(p.week);
   } else if (a.status === 'nogames'){
     big = '0'; why = 'His team doesn\u2019t play this week. Swap him for a bench player who does.';
   } else if (a.status === 'locked'){
@@ -316,6 +354,8 @@ function card(p){
         ? `<b>${lab}.</b> ${f1(a.score)} beats what he\u2019s expected to end with if you pass (<b>${f1(a.passValue)}</b>, ${g}). ${odds<3?'Almost no':'Only a '+odds+'%'} chance a later game tops it.`
         : `<b>${lab}.</b> If you pass, you should end up around <b>${f1(a.passValue)}</b> (${g}), with a ${odds}% chance a later game beats ${f1(a.score)}.`;
       if (a.pct != null && !c.dnp) why += ` This game was his ${C.ord(a.pct)} percentile.`;
+      if (a.passPlain != null && Math.abs(a.passValue - a.passPlain) >= 0.5) why += ` Matchups move his pass value ${a.passValue > a.passPlain ? 'up' : 'down'} ${f1(Math.abs(a.passValue - a.passPlain))}.`;
+      why += matchupWhy(a.rest);
       if (a.b2b) why += ' Heads up: there\u2019s a back-to-back coming.';
       if (/out|doubt|quest/i.test(p.injury||'')) why += ` He\u2019s listed <b>${esc(p.injury)}</b>, which drags the pass value down.`;
     } else why = esc(a.note || '');
@@ -334,6 +374,12 @@ function card(p){
 function swapTips(){
   const bench = D.players.filter(p => !p.starter && p.a.expectedWeek != null).sort((x,y) => y.a.expectedWeek - x.a.expectedWeek);
   const need = D.players.filter(p => p.starter && (p.a.status === 'nogames' || (/out/i.test(p.injury||'') && !p.a.cand && p.a.status !== 'locked')));
+  if (!need.length && bench.length){
+    const weak = D.players.filter(p => p.starter && p.a.status === 'waiting' && p.a.expectedWeek != null).sort((x,y) => x.a.expectedWeek - y.a.expectedWeek)[0];
+    const b = bench.find(x => x.a.status === 'waiting');
+    if (weak && b && b.a.expectedWeek > weak.a.expectedWeek + 3)
+      return `<div class="note"><b>Lineup idea:</b> bench guy <b>${esc(b.name)}</b> projects about ${f1(b.a.expectedWeek)} this week vs ${f1(weak.a.expectedWeek)} for starter ${esc(weak.name)} (games left + matchups). Swap if positions allow.</div>`;
+  }
   if (!need.length || !bench.length) return '';
   return `<div class="note"><b>Swap idea:</b> ${need.map(p => esc(p.name)).join(', ')} ${need.length>1?'are':'is'} likely a zero. Best bench option: <b>${esc(bench[0].name)}</b> (${bench[0].week.filter(g=>g.state==='pre').length} games left, about ${f1(bench[0].a.expectedWeek)} expected).</div>`;
 }
@@ -348,9 +394,84 @@ function rosterView(){
   const rows = D.players.slice().sort((x,y) => (y.starter - x.starter) || ((y.a.stats||{}).avg||0) - ((x.a.stats||{}).avg||0));
   const r = p => { const s = p.a.stats || {}, [lab] = (STAT[p.a.status]||STAT.decide)(p.a), left = p.week.filter(g => g.state === 'pre').length;
     return `<tr class="${p.starter?'':'bench'}"><td><button class="lnk" onclick="openPlayer('${p.sid}')">${esc(p.name)}</button><div class="meta">${p.starter?'Starter':'Bench'} · ${esc(p.team)}${p.injury?` · <span class="inj">${esc(p.injury)}</span>`:''}</div></td>
-      <td>${s.n?f1(s.avg):'–'}</td><td>${s.n?f1(s.l5):'–'}</td><td>${s.n?f1(s.hi):'–'}</td><td>${s.n?f1(s.sd):'–'}</td><td>${left}/${p.week.length}</td><td>${p.a.expectedWeek!=null?f1(p.a.expectedWeek):'–'}</td><td>${p.starter?lab:''}</td></tr>`; };
+      <td>${s.n?f1(s.avg):'–'}</td><td>${s.n?f1(s.l5):'–'}</td><td>${s.n?f1(s.hi):'–'}</td><td>${s.n?f1(s.sd):'–'}</td><td>${left}/${p.week.length}</td><td>${pctTxt(p.a.matchAvg)}</td><td>${p.a.expectedWeek!=null?f1(p.a.expectedWeek):'–'}</td><td>${p.starter?lab:''}</td></tr>`; };
   return `<h2>Roster</h2><p class="sub">Season fantasy averages with your league\u2019s scoring. "Swing" is how much his games bounce around — bigger swing, more reason to wait for a big one.</p>
-    <div class="tbl"><table><tr><th>Player</th><th>Avg</th><th>Last 5</th><th>High</th><th>Swing</th><th>Games left</th><th>Week exp.</th><th>Call</th></tr>${rows.map(r).join('')}</table></div>`;
+    <div class="tbl"><table><tr><th>Player</th><th>Avg</th><th>Last 5</th><th>High</th><th>Swing</th><th>Games left</th><th>Matchups</th><th>Week exp.</th><th>Call</th></tr>${rows.map(r).join('')}</table></div>
+    <p class="legend">Matchups = how much easier (+) or harder (–) his games left this week are than an average defense, for his position.</p>
+    ${defenseTable()}`;
+}
+function pctTxt(m){ if (m == null) return '–'; const v = Math.round((m-1)*100); return `<span style="color:${v>=4?'var(--lock)':v<=-4?'var(--warn)':'var(--muted)'}">${v>0?'+':''}${v}%</span>`; }
+let DSORT = 'all';
+function defenseTable(){
+  if (!D.daily) return `<div class="note"><b>Defense data isn\u2019t here yet.</b> It\u2019s built every morning by the "Daily data" action. To get it now: GitHub → lockin repo → Actions → Daily data → Run workflow.</div>`;
+  const T = D.daily.teams, k = DSORT, rows = Object.keys(T).sort((a,b) => (T[a].rank[k]||99) - (T[b].rank[k]||99));
+  const c = v => { const x = Math.round((v-1)*100); return `<span style="color:${x>=4?'var(--lock)':x<=-4?'var(--warn)':'var(--muted)'}">${x>0?'+':''}${x}%</span>`; };
+  const b = (key, t) => `<button aria-pressed="${k===key}" onclick="DSORT='${key}';render()">${t}</button>`;
+  return `<h2>Defense vs position</h2><p class="sub">Fantasy points each team gives up per game in your league\u2019s scoring, compared with average. Top = easiest matchup. Updated ${md(D.daily.day)}.</p>
+    <div class="chips">${b('all','All')}${b('G','vs Guards')}${b('F','vs Forwards')}${b('C','vs Centers')}</div>
+    <div class="tbl"><table><tr><th>Team</th><th>Allowed</th><th>vs avg</th><th>G</th><th>F</th><th>C</th><th>Pace</th></tr>
+    ${rows.map((t,i) => `<tr><td>${i+1}. ${esc(t)}</td><td>${f1(T[t].allowed[k]||0)}</td><td>${c(T[t].factor[k]||1)}</td><td>${c(T[t].factor.G||1)}</td><td>${c(T[t].factor.F||1)}</td><td>${c(T[t].factor.C||1)}</td><td>${f1(T[t].pace)} <span class="meta">(${T[t].paceRank})</span></td></tr>`).join('')}</table></div>`;
+}
+
+/* ---------- Moves: free agents, trending, add/drop ---------- */
+let MV = { pos: 'All', sort: 'ros', show: 15 };
+const sleeperLeague = () => `https://sleeper.com/leagues/${CFG.leagueId}/players`;
+function faRow(v, extra){
+  const st = v.s, hot = st.l14n >= 3 && st.l14 > st.avg * 1.12, mins = v.minTrend >= 3;
+  const tags = [v.injury?`<span class="tag t-tough">${esc(v.injury)}</span>`:'', hot?'<span class="tag t-hot">Hot</span>':'', mins?`<span class="tag t-info">+${f1(v.minTrend)} min</span>`:'',
+    v.adds?`<span class="tag t-info">${v.adds} adds</span>`:'', v.matchAvg!=null && v.matchAvg>=1.05?'<span class="tag t-soft">Soft week</span>':''].join(' ');
+  return `<div class="pl" onclick="openFA('${v.sid}')">${v.eid?`<img class="hs" alt="" loading="lazy" src="${head(v.eid)}">`:'<span class="hs"></span>'}
+    <div class="who"><div class="nm" style="font-size:18px">${esc(v.name)}</div><div class="meta">${esc(v.pos)} · ${esc(v.team)}${v.age?` · ${v.age}y`:''} · ${v.left.length} left / ${v.nextWeek} next wk</div><div>${tags}${extra||''}</div></div>
+    <div class="val"><b>${f1(v.ros)}</b><div>${MV.sort==='week'?'this wk '+f1(v.week):MV.sort==='l14'?'14 days '+f1(st.l14):'per game'}</div></div></div>`;
+}
+function movesView(){
+  const M = D.moves;
+  if (!M) return `<h2>Moves</h2><div class="note"><b>Free agents need the daily data file.</b> It\u2019s built every morning by the "Daily data" GitHub action. To get it right now: GitHub → lockin repo → Actions → Daily data → Run workflow, then refresh here in a few minutes.</div>${trendingView(null)}`;
+  const posOk = v => MV.pos === 'All' || v.group === MV.pos;
+  const key = { ros: v => v.ros, week: v => v.week, l14: v => v.s.l14n >= 2 ? v.s.l14 : 0, adds: v => v.adds * 1000 + v.ros }[MV.sort];
+  const list = M.fas.filter(posOk).sort((a,b) => key(b) - key(a));
+  const ch = (k, v, t) => `<button aria-pressed="${MV[k]===v}" onclick="MV.${k}='${v}';MV.show=15;render()">${t}</button>`;
+  const pairs = M.pairs.length ? M.pairs.map(x => `<div class="mv"><div class="sw2">
+      <div style="min-width:0;cursor:pointer" onclick="openFA('${x.add.sid}')"><span class="tag t-soft">Add</span><div class="nm" style="white-space:normal">${esc(x.add.name)}</div><div class="meta">${f1(x.add.ros)}/game · ${x.add.left.length} left this wk</div></div>
+      <div class="arrow">→</div>
+      <div style="min-width:0;text-align:right;cursor:pointer" onclick="openFA('${x.drop.sid}')"><span class="tag t-tough">Drop</span><div class="nm" style="white-space:normal">${esc(x.drop.name)}</div><div class="meta">${f1(x.drop.ros)}/game · ${x.drop.left.length} left this wk</div></div>
+    </div><p class="why" style="margin-top:8px">About <b>+${f1(x.gain)}</b> a game going forward.${x.add.week > x.drop.week + 1 ? ` Also better this week (${f1(x.add.week)} vs ${f1(x.drop.week)} expected).` : x.add.week + 1 < x.drop.week ? ` Better long-term, but ${esc(x.drop.name)} is worth more this week, so maybe wait until Monday.` : ''}</p></div>`).join('')
+    : '<div class="empty">No clear upgrade on the wire right now. Your lowest guys are still better than what\u2019s out there.</div>';
+  const drops = M.drops.map(v => faRow(v, `${v.young?' <span class="tag t-info">Young: dynasty hold?</span>':''}${v.hurt?' <span class="tag t-tough">Hurt: stash?</span>':''}`)).join('');
+  return `<h2>Suggested moves</h2><p class="sub">Free agents in your league who beat your weakest players, based on the last 14 days plus season average in your scoring. Make the move in Sleeper.</p>
+    ${pairs}<a class="btn" style="display:inline-block;text-decoration:none;margin-bottom:6px" href="${sleeperLeague()}" target="_blank" rel="noopener">Open Sleeper</a>
+    <h2>Best free agents</h2>
+    <div class="chips">${['All','G','F','C'].map(x => ch('pos', x, x==='All'?'All':GRP[x][0].toUpperCase()+GRP[x].slice(1))).join('')}</div>
+    <div class="chips">${ch('sort','ros','Best value')}${ch('sort','week','This week')}${ch('sort','l14','Last 14 days')}${ch('sort','adds','Trending')}</div>
+    <div class="list">${list.slice(0, MV.show).map(v => faRow(v)).join('') || '<div class="empty">Nobody here.</div>'}</div>
+    ${list.length > MV.show ? `<div style="margin-top:10px"><button class="btn" onclick="MV.show+=15;render()">Show more</button></div>` : ''}
+    <h2>Your weakest players</h2><p class="sub">Lowest value per game on your roster. It\u2019s dynasty, so young guys and injured players are flagged, never auto-suggested.</p>
+    <div class="list">${drops}</div>
+    ${trendingView(M)}`;
+}
+function trendingView(M){
+  if (!M) return '';
+  const row = (x, dir) => `<div class="pl" onclick="openFA('${x.sid}')"><div class="who"><div class="nm" style="font-size:17px">${esc(x.name)}</div>
+    <div class="meta">${esc(x.pos)} · ${esc(x.team)}${x.injury?` · <span class="inj">${esc(x.injury)}</span>`:''} · ${x.owner ? (x.owner.mine ? '<b>yours</b>' : 'on '+esc(x.owner.name)) : '<span style="color:var(--lock)">available</span>'}</div></div>
+    <div class="val"><b>${dir}${x.n.toLocaleString()}</b><div>${x.v?f1(x.v.ros)+'/game':''}</div></div></div>`;
+  return `<h2>Trending on Sleeper</h2><p class="sub">Most added and dropped across all Sleeper leagues in the last 24 hours${D.trending.live ? '' : ' (from this morning)'}.</p>
+    <div class="list">${M.trendAdd.slice(0,15).map(x => row(x,'+')).join('') || '<div class="empty">Nothing yet.</div>'}</div>
+    <h2>Most dropped</h2><div class="list">${M.trendDrop.slice(0,10).map(x => row(x,'–')).join('') || '<div class="empty">Nothing yet.</div>'}</div>`;
+}
+function openFA(sid){
+  const mine = D.players.find(x => x.sid === sid); if (mine && mine.a) return openPlayer(sid);
+  const v = C.playerValue(D, sid); if (!v) return toast('No stats for him yet.');
+  const st = v.s, s = (x, k) => `<div class="st"><div class="v">${x}</div><div class="k">${k}</div></div>`;
+  const games = st.last.map(x => ({ id: x[0]+x[1], date: x[0], opp: x[1], home: !!x[2], fp: x[3] }));
+  $('#panel').innerHTML = `<button class="close" aria-label="Close" onclick="closeSheet()">×</button>
+    <div class="top">${v.eid?`<img class="hs" alt="" src="${head(v.eid)}">`:''}<div class="who"><div class="nm">${esc(v.name)}</div><div class="meta">${esc(v.pos)} · ${esc(v.team)}${v.age?` · age ${v.age}`:''}${v.injury?` · <span class="inj">${esc(v.injury)}</span>`:''} · ${v.owner ? (v.owner.mine?'Your team':'On '+esc(v.owner.name)) : 'Free agent'}</div></div></div>
+    <div class="stats">${s(f1(v.ros),'Value/game')}${s(f1(st.avg),'Season avg')}${s(st.l14n?f1(st.l14):'–',`Last 14 days (${st.l14n})`)}${s(f1(st.l5),'Last 5')}${s(f1(st.min5),`Min last 5 (avg ${f1(st.min)})`)}${s(f1(v.week),'This week exp.')}</div>
+    <h2 style="margin-top:6px">Last ${games.length} games</h2>${barChart(games, st.avg)}<p class="legend">Blue bars beat his season average (dashed line).</p>
+    <h2>Games left this week</h2><div class="left">${v.left.map((g,i) => gameChip({ ...g, state:'pre' }, i?{date:v.left[i-1].date}:null)).join('') || '<span class="g">None</span>'}</div>
+    ${v.left.some(g=>g.mu)?`<p class="why">${v.left.map(g=>muLine(g)).join('<br>')}</p>`:''}
+    <p class="why">${v.nextWeek} game${v.nextWeek===1?'':'s'} next week.${v.adds?` Added in ${v.adds.toLocaleString()} Sleeper leagues in the last day.`:''}</p>
+    ${!v.owner ? `<div style="margin-top:14px"><a class="btn pri" style="text-decoration:none;display:inline-block" href="${sleeperLeague()}" target="_blank" rel="noopener">Add him in Sleeper</a></div>` : ''}`;
+  $('#sheet').classList.add('on'); document.body.style.overflow = 'hidden';
 }
 
 /* player detail */
@@ -390,6 +511,9 @@ function openPlayer(sid){
       <p class="legend">Blue bars beat his ${s ? 'season' : 'last-season'} average (dashed line).${old.length ? ' Faded bars are from last season, left of the dotted line.' : ''}${a.cand ? ' Green is the game you can lock now.' : ''}</p>`; })()}
     ${a.sample ? `<h2>How often he scores what</h2>${histogram(a.sample)}<p class="legend">Fantasy points per game, in 5-point ranges${ps && (!s || s.n < 20) ? ' — includes last season while this season\u2019s sample is small' : ''}.</p>` : ''}
     <h2>This week</h2><div class="left">${p.week.map((g,i)=>gameChip(g, i?p.week[i-1]:null)).join('') || '<span class="g">No games</span>'}</div>
+    ${p.week.some(g => g.mu || g.vs) ? `<h2>Matchups</h2><div class="tbl"><table><tr><th>Game</th><th>Defense</th><th>Rank</th><th>His avg vs them</th><th>Effect</th></tr>
+      ${p.week.map(g => `<tr><td>${dname(g.date)} ${g.home?'vs':'@'} ${esc(g.opp)}${g.b2b?' <span class="tag t-avg">B2B</span>':''}</td><td>${g.mu?muTag(g.mu):'–'}</td><td>${g.mu?ordn(g.mu.rank)+' easiest':'–'}</td><td>${g.vs?`${f1(g.vs.avg)} (${g.vs.n})`:'–'}</td><td>${pctTxt(g.m)}</td></tr>`).join('')}</table></div>
+      <p class="legend">Rank is vs ${GRP[p.group]||'his position'}: 1st = gives up the most fantasy points. Effect = how much the call bumps his expected score for that game (defense, his history vs them, back-to-backs).</p>` : ''}
     ${last10.length ? `<h2>Last ${last10.length} games</h2><div class="tbl"><table><tr><th>Game</th><th>MIN</th><th>PTS</th><th>REB</th><th>AST</th><th>STL</th><th>BLK</th><th>TO</th><th>3PM</th><th>FP</th></tr>
       ${last10.map(g => `<tr><td>${md(g.date)} ${g.home?'vs':'@'} ${esc(g.opp)}</td><td>${g.box.MIN}</td><td>${g.box.PTS}</td><td>${g.box.REB}</td><td>${g.box.AST}</td><td>${g.box.STL}</td><td>${g.box.BLK}</td><td>${g.box.TO}</td><td>${g.box.TPM}</td><td><b>${f1(g.fp)}</b></td></tr>`).join('')}</table></div>` : ''}`;
   $('#sheet').classList.add('on'); document.body.style.overflow = 'hidden';

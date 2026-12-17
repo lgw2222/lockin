@@ -10,6 +10,8 @@ const MAX_MS = 5.3 * 3600e3, STARTED = Date.now();
 const COLORS = { lock: 0x3BE0B0, pass: 0xF7B84B, hot: 0xFF7A59, warn: 0xFF5D6C };
 
 const sent = new Set(fs.existsSync(STATE) ? JSON.parse(fs.readFileSync(STATE, 'utf8')) : []);
+const DAILY = path.join(__dirname, '..', 'data', 'daily.json');
+if (fs.existsSync(DAILY)) { try { cfg.daily = JSON.parse(fs.readFileSync(DAILY, 'utf8')); } catch (e) {} }
 const mem = {}; const cache = { get: k => mem[k], set: (k, v) => { mem[k] = v; } };
 const sleep = ms => new Promise(r => setTimeout(r, ms));
 

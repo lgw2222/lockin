@@ -11,6 +11,12 @@
   const FALLBACK_SCORING = { pts: 0.5, reb: 1, ast: 1, stl: 2, blk: 2, to: -1, tpm: 0.5, dd: 1, td: 2 };
   const S2E = { NOP: 'NO', NYK: 'NY', UTA: 'UTAH', WAS: 'WSH', GSW: 'GS', SAS: 'SA', PHO: 'PHX' };
   const RISK = { safe: 0.9, balanced: 1, gamble: 1.1 };
+  const B2B = 0.97; // second night of a back-to-back
+  // G / F / C from "PG/SG", "SF/PF", "PF/C", "G-F", "C" … (first listed spot wins)
+  function posGroup(pos) {
+    const s = String(pos || '').toUpperCase().split(/[\/\-, ]/)[0] || '';
+    return s.includes('C') ? 'C' : s.includes('F') ? 'F' : s ? 'G' : '';
+  }
 
   const espnTeam = t => S2E[t] || t || '';
   const nmKey = x => String(x || '').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '')
@@ -130,7 +136,8 @@
     const W = s.reduce((a, x) => a + x.w, 0);
     return W >= 3 ? { pts: s, W } : null;
   }
-  const expMax = (S, t) => S.pts.reduce((a, x) => a + x.w * Math.max(x.v, t), 0) / S.W;
+  // m = matchup multiplier for that game (opponent defense, history vs them, back-to-back)
+  const expMax = (S, t, m = 1) => S.pts.reduce((a, x) => a + x.w * Math.max(m * x.v, t), 0) / S.W;
   const mean = S => S.pts.reduce((a, x) => a + x.w * x.v, 0) / S.W;
   const pAbove = (S, x) => S.pts.reduce((a, p) => a + (p.v > x ? p.w : 0), 0) / S.W;
   const pctile = (S, x) => Math.round(100 * S.pts.reduce((a, p) => a + (p.v < x ? p.w : p.v === x ? p.w / 2 : 0), 0) / S.W);
@@ -145,13 +152,46 @@
     return 0.9;
   }
   // value of passing on the current game = what you expect to end up with if you play the rest optimally
-  function passValue(S, plays) {
+  function passValue(S, plays, ms) {
     if (!plays.length) return null;
-    let V = plays[plays.length - 1] * mean(S);
-    for (let j = plays.length - 2; j >= 0; j--) V = plays[j] * expMax(S, V) + (1 - plays[j]) * V;
+    const M = i => (ms && ms[i]) || 1, n = plays.length;
+    let V = plays[n - 1] * M(n - 1) * mean(S);
+    for (let j = n - 2; j >= 0; j--) V = plays[j] * expMax(S, V, M(j)) + (1 - plays[j]) * V;
     return V;
   }
-  const beatChance = (S, plays, x) => 1 - plays.reduce((a, p) => a * (1 - p * pAbove(S, x)), 1);
+  const beatChance = (S, plays, x, ms) => 1 - plays.reduce((a, p, i) => a * (1 - p * pAbove(S, x / ((ms && ms[i]) || 1))), 1);
+
+  /* ---------------- matchups ----------------
+     data/daily.json (built every morning by scripts/daily.js) has, for every NBA team, how many fantasy
+     points it gives up per game to guards / forwards / centers in YOUR league's scoring, vs league average. */
+  function matchup(daily, opp, group) {
+    const t = daily && daily.teams && daily.teams[opp];
+    if (!t) return null;
+    const f = (t.factor && (t.factor[group] || t.factor.all)) || 1;
+    const rank = (t.rank && (t.rank[group] || t.rank.all)) || null;
+    return { opp, factor: f, rank, group: t.factor && t.factor[group] ? group : '', pace: t.pace, paceRank: t.paceRank,
+      label: f >= 1.05 ? 'soft' : f <= 0.95 ? 'tough' : 'avg' };
+  }
+  // how he's done against this team before (this season + last), nudged in lightly
+  function vsHistory(p, opp) {
+    const g = p.cur.concat(p.prev).filter(x => x.opp === opp && x.box);
+    if (!g.length) return null;
+    return { n: g.length, avg: g.reduce((a, x) => a + x.fp, 0) / g.length, games: g.slice(-4) };
+  }
+  // fills g.mu (defense), g.vs (history), g.b2b and g.m (combined multiplier) on each game of his week
+  function tagMatchups(p, daily) {
+    const base = (() => { const all = p.cur.concat(p.prev.slice(-30)); return all.length ? all.reduce((a, x) => a + x.fp, 0) / all.length : 0; })();
+    p.week.forEach((g, i) => {
+      g.mu = matchup(daily, g.opp, p.group);
+      g.vs = vsHistory(p, g.opp);
+      g.b2b = i > 0 && dayDiff(p.week[i - 1].date, g.date) === 1;
+      let m = g.mu ? Math.min(1.2, Math.max(0.82, g.mu.factor)) : 1;
+      if (g.vs && g.vs.n >= 2 && base > 0)
+        m *= Math.min(1.08, Math.max(0.92, 1 + 0.3 * (g.vs.avg / base - 1) * Math.min(1, g.vs.n / 4)));
+      if (g.b2b) m *= B2B;
+      g.m = Math.round(m * 1000) / 1000;
+    });
+  }
 
   function summarize(games) {
     if (!games.length) return null;
@@ -167,27 +207,31 @@
     const done = idx < 0 ? wk : wk.slice(0, idx), next = idx < 0 ? null : wk[idx];
     const a = { stats: summarize(p.cur), prevStats: summarize(p.prev), sample: S, done, next };
     const plays = arr => arr.map((g, i) => playChance(p.injury, i));
-    a.expectedWeek = S && wk.length ? passValue(S, plays(wk.filter(g => g.state === 'pre'))) : null;
+    const mults = arr => arr.map(g => g.m || 1);
+    const pre = wk.filter(g => g.state === 'pre');
+    a.expectedWeek = S && wk.length ? passValue(S, plays(pre), mults(pre)) : null;
+    a.matchAvg = pre.length ? pre.reduce((s, g) => s + (g.m || 1), 0) / pre.length : null;
     const lock = ctx.locks && ctx.locks[p.sid];
     if (lock) { Object.assign(a, { status: 'locked', score: lock.fp, lockedBy: lock.by }); return a; }
     if (!wk.length) { a.status = 'nogames'; return a; }
     if (next && next.state === 'in') {
       const left = wk.slice(idx + 1);
       Object.assign(a, { status: 'live', live: next, score: next.fp || 0, autoCounts: !left.length });
-      if (S) { a.pct = pctile(S, a.score); a.passValue = left.length ? passValue(S, plays(left)) : null; }
+      if (S) { a.pct = pctile(S, a.score); a.passValue = left.length ? passValue(S, plays(left), mults(left)) : null; }
       return a;
     }
     if (!done.length) { a.status = 'waiting'; return a; }
     const cand = done[done.length - 1];
     a.cand = cand; a.score = cand.fp || 0;
     if (!next) { a.status = 'final'; if (S) a.pct = pctile(S, a.score); return a; }
-    const rest = wk.slice(idx), pl = plays(rest);
-    a.deadline = next.start; a.restCount = rest.length;
+    const rest = wk.slice(idx), pl = plays(rest), ms = mults(rest);
+    a.deadline = next.start; a.restCount = rest.length; a.rest = rest;
     a.b2b = rest.some((g, i) => dayDiff(i ? rest[i - 1].date : cand.date, g.date) === 1);
     if (!S) { a.status = cand.dnp ? 'pass' : 'decide'; a.note = 'Not enough games yet to judge — trust your gut on this one.'; return a; }
     a.pct = pctile(S, a.score);
-    a.passValue = passValue(S, pl);
-    a.beat = beatChance(S, pl, a.score);
+    a.passValue = passValue(S, pl, ms);
+    a.passPlain = passValue(S, pl); // same thing ignoring matchups, to show how much they moved it
+    a.beat = beatChance(S, pl, a.score, ms);
     a.margin = (a.score - a.passValue * risk) / Math.max(a.passValue, 1);
     a.status = cand.dnp ? 'pass' : (a.score >= a.passValue * risk ? 'lock' : 'pass');
     a.strength = Math.abs(a.margin) > 0.2 ? 'strong' : 'lean';
@@ -214,19 +258,39 @@
     const oppR = oppM && rosters.find(r => r.roster_id === oppM.roster_id);
     const oppU = oppR && users.find(u => u.user_id === oppR.owner_id);
 
-    // players: slim copy cached for a day
-    let P = sc.get('players');
+    // daily matchup / player data (data/daily.json); fine if it's missing, matchups just stay neutral
+    let daily = cfg.daily || null;
+    if (!daily && cfg.dailyUrl) daily = await getJSON(cfg.dailyUrl, {}, 20000).catch(() => null);
+    const dailyByName = {};
+    if (daily && daily.players) for (const id in daily.players) dailyByName[nmKey(daily.players[id].n)] = id;
+
+    // players: slim copy cached for a day  [name, team, pos, injury, espnId, age, yearsExp]
+    let P = sc.get('players2');
     if (!P || P.day !== etDate(new Date())) {
       const raw = await getJSON(`${SLEEPER}/players/nba`, {}, 45000), m = {};
       for (const id in raw) { const q = raw[id]; if (!q || !q.full_name) continue;
-        m[id] = [q.full_name, q.team || 'FA', (q.fantasy_positions || [q.position]).filter(Boolean).join('/'), q.injury_status || '', q.espn_id ? String(q.espn_id) : ''];
+        m[id] = [q.full_name, q.team || 'FA', (q.fantasy_positions || [q.position]).filter(Boolean).join('/'), q.injury_status || '', q.espn_id ? String(q.espn_id) : '',
+          q.age || null, q.years_exp == null ? null : q.years_exp];
       }
-      P = { day: etDate(new Date()), m }; sc.set('players', P);
+      P = { day: etDate(new Date()), m }; sc.set('players2', P);
     }
+    // who owns whom in the league
+    const ownerOf = {};
+    for (const r of rosters) {
+      const u = users.find(x => x.user_id === r.owner_id);
+      const nm = (u && u.metadata && u.metadata.team_name) || (u && u.display_name) || ('Team ' + r.roster_id);
+      for (const id of [].concat(r.players || [], r.reserve || [], r.taxi || [])) ownerOf[id] = { name: nm, mine: r.roster_id === roster.roster_id };
+    }
+    // Sleeper trending adds/drops, last 24 hours (falls back to the morning snapshot)
+    const trend = async t => (await getJSON(`${SLEEPER}/players/nba/trending/${t}?lookback_hours=24&limit=50`)).map(x => [String(x.player_id), x.count]);
+    let trending = { add: [], drop: [] };
+    try { const [ad, dr] = await Promise.all([trend('add'), trend('drop')]); trending = { add: ad, drop: dr, live: true }; }
+    catch (e) { if (daily && daily.trending) trending = daily.trending; }
+
     // ESPN ids by name (only if Sleeper doesn't carry them)
     const ids = (roster.players || []).filter(id => P.m[id]);
     let E = null;
-    if (ids.some(id => !P.m[id][4])) {
+    if (ids.some(id => !P.m[id][4] && !dailyByName[nmKey(P.m[id][0])])) {
       E = sc.get('espnIds');
       if (!E || E.day !== P.day) {
         const f = { filterActive: { value: true }, limit: 1500 };
@@ -263,8 +327,10 @@
     };
 
     const players = await Promise.all(ids.map(async sid => {
-      const [name, team, pos, injury, espnFromSleeper] = P.m[sid];
-      const espnId = espnFromSleeper || (E && E.m[nmKey(name)]) || '';
+      const [name, team, pos, injury, espnFromSleeper, age, yrs] = P.m[sid];
+      const espnId = espnFromSleeper || dailyByName[nmKey(name)] || (E && E.m[nmKey(name)]) || '';
+      const dp = daily && daily.players && daily.players[espnId];
+      const group = posGroup((dp && dp.p) || pos);
       const et = espnTeam(team);
       const games = boards.filter(g => g.teams.some(t => t.abbr === et)).sort((a, b) => a.start - b.start);
       const [cur, prev] = espnId ? await Promise.all([logCached(espnId, season, 30), logCached(espnId, season - 1, -1)]) : [[], []];
@@ -282,8 +348,10 @@
       }));
       const withFp = arr => arr.map(g => ({ ...g, fp: fpts(g.box, scoring, cfg.ddStack) }));
       const curAll = withFp(curHist).concat(week.filter(g => g.state === 'post' && g.box).map(g => ({ ...g })));
-      return { sid, name, team, pos, injury, espnId, starter: starters.has(sid), sleeperPts: pts[sid],
+      const p = { sid, name, team, pos, group, injury, age, yrs, espnId, starter: starters.has(sid), sleeperPts: pts[sid],
         cur: curAll, prev: withFp(prev), week };
+      tagMatchups(p, daily);
+      return p;
     }));
 
     // spot when Sleeper's number shows a lock (score stuck on an earlier game after a later one finished)
@@ -310,8 +378,71 @@
       opp: oppM ? { name: (oppU && oppU.metadata && oppU.metadata.team_name) || (oppU && oppU.display_name) || 'Opponent',
         user: oppU && oppU.display_name, avatar: oppU && oppU.avatar, points: oppM.points || 0,
         record: oppR && oppR.settings ? `${oppR.settings.wins || 0}-${oppR.settings.losses || 0}` : '' } : null,
-      players, inferredLocks, scoringCheck: { checked: checks.length, matched, rows: checks }, loadedAt: Date.now()
+      players, inferredLocks, scoringCheck: { checked: checks.length, matched, rows: checks }, loadedAt: Date.now(),
+      daily, dailyByName, allPlayers: P.m, ownerOf, trending, boards, ddStack: cfg.ddStack
     };
+  }
+
+  /* ---------------- free agents, trending, add/drop ----------------
+     Value for anyone (yours or a free agent) from the daily file:
+     - ros: per-game value going forward = recent form (last 14 days) blended with season average
+     - week: what he'd likely give you THIS week in lock-in (best-game logic over his games left, with matchups)
+     - nextWeek: games next Mon–Sun */
+  function playerValue(D, sid, now = Date.now()) {
+    const q = D.allPlayers[sid]; if (!q || !D.daily) return null;
+    const [name, team, pos, injury, eid0, age, yrs] = q;
+    const eid = (eid0 && D.daily.players[eid0]) ? eid0 : D.dailyByName[nmKey(name)];
+    const s = eid && D.daily.players[eid]; if (!s) return null;
+    const et = team && team !== 'FA' ? espnTeam(team) : s.t;
+    const group = posGroup(s.p || pos);
+    const recent = s.l14n >= 3 ? 0.55 * s.l14 + 0.45 * s.avg : s.avg;
+    const ros = Math.round(recent * (s.gp < 5 ? 0.85 : 1) * 10) / 10;
+    // remaining games this week
+    const left = (D.boards || []).filter(g => g.state === 'pre' && g.start > now && g.teams.some(t => t.abbr === et)).sort((a, b) => a.start - b.start)
+      .map(g => ({ id: g.id, date: g.date, start: g.start, home: !!(g.teams.find(t => t.abbr === et) || {}).home, opp: (g.teams.find(t => t.abbr !== et) || {}).abbr || '' }));
+    left.forEach((g, i) => { g.mu = matchup(D.daily, g.opp, group); g.b2b = i > 0 && dayDiff(left[i - 1].date, g.date) === 1;
+      g.m = (g.mu ? Math.min(1.2, Math.max(0.82, g.mu.factor)) : 1) * (g.b2b ? B2B : 1); });
+    const S = sampleOf((s.last || []).map(x => ({ fp: x[3] })), []);
+    const pl = left.map((g, i) => playChance(injury, i));
+    const week = S && left.length ? passValue(S, pl, left.map(g => g.m)) : 0;
+    // next week's game count
+    const nextMon = addDays(D.wkStart, 7), nextDays = Array.from({ length: 7 }, (_, i) => addDays(nextMon, i));
+    const nextWeek = nextDays.reduce((a, d) => a + ((D.daily.schedule || {})[d] || []).filter(x => x[0] === et || x[1] === et).length, 0);
+    const tr = (D.trending.add.find(x => x[0] === sid) || [])[1] || 0, trd = (D.trending.drop.find(x => x[0] === sid) || [])[1] || 0;
+    return { sid, eid, name, team: et, pos, group, injury, age, yrs, s, ros, week: Math.round(week * 10) / 10, left, nextWeek,
+      matchAvg: left.length ? left.reduce((a, g) => a + g.m, 0) / left.length : null,
+      minTrend: (s.min5 || 0) - (s.min || 0), adds: tr, drops: trd, owner: D.ownerOf[sid] || null };
+  }
+
+  function moves(D) {
+    if (!D.daily) return null;
+    const now = Date.now(), fas = [], mine = [];
+    for (const sid in D.allPlayers) {
+      const own = D.ownerOf[sid];
+      if (own && !own.mine) continue;
+      const q = D.allPlayers[sid]; if (!own && (!q[1] || q[1] === 'FA')) continue;
+      const v = playerValue(D, sid, now); if (!v) continue;
+      if (own) mine.push(v);
+      else if (v.s.gp >= 2 && dayDiff(v.s.lastDate || '20000101', etDate(new Date(now))) <= 21) fas.push(v);
+    }
+    fas.sort((a, b) => b.ros - a.ros);
+    mine.sort((a, b) => a.ros - b.ros);
+    const longOut = v => /out|ofs|ir|sus/i.test(v.injury || '');
+    // drop ideas: your lowest values; young guys and injured stars get flagged, not hidden (it's dynasty)
+    const drops = mine.slice(0, 5).map(v => ({ ...v, young: v.age != null && v.age <= 23, hurt: longOut(v) }));
+    const used = new Set(), pairs = [];
+    for (const d of drops) {
+      if (d.young || d.hurt) continue;
+      const add = fas.find(f => !used.has(f.sid) && !longOut(f) && f.ros >= d.ros + Math.max(2, d.ros * 0.12));
+      if (!add) continue;
+      used.add(add.sid); pairs.push({ add, drop: d, gain: Math.round((add.ros - d.ros) * 10) / 10 });
+      if (pairs.length >= 3) break;
+    }
+    const trendRow = ([sid, n]) => { const q = D.allPlayers[sid]; if (!q) return null;
+      return { sid, n, name: q[0], team: q[1], pos: q[2], injury: q[3], owner: D.ownerOf[sid] || null, v: playerValue(D, sid, now) }; };
+    return { fas, mine, drops, pairs,
+      trendAdd: D.trending.add.map(trendRow).filter(Boolean).slice(0, 25),
+      trendDrop: D.trending.drop.map(trendRow).filter(Boolean).slice(0, 15) };
   }
 
   /* ---------------- alerts ---------------- */
@@ -344,10 +475,19 @@
           body: a.cand ? `Lock his ${f1(a.score)} before ${fmtTime(a.deadline, tz)} or swap him out — an unlocked last game counts even if he sits.` :
             `He has no game to lock yet. Swap in a bench player who plays this week.` });
     }
+    // once a day: best pickup if it's a real upgrade
+    if (D.daily && ctx.pickups !== false) {
+      const mv = D.moves || moves(D), top = mv && mv.pairs[0];
+      if (top && top.gain >= 3)
+        out.push({ key: `pickup:${etDate(new Date(now))}:${top.add.sid}`, level: 'info', title: `➕ Pickup idea: ${top.add.name} for ${top.drop.name}`,
+          body: `${top.add.name} (${top.add.team}) is worth about ${f1(top.add.ros)} a game lately vs ${f1(top.drop.ros)} for ${top.drop.name}.` +
+            ` ${top.add.left.length} game${top.add.left.length === 1 ? '' : 's'} left this week, ${top.add.nextWeek} next week.${top.add.adds ? ` ${top.add.adds} Sleeper adds today.` : ''}` });
+    }
     return out;
   }
 
   const API = { load, analyze, alertsFor, fpts, passValue, sampleOf, beatChance, pctile, playChance, summarize,
-    etDate, addDays, nbaSeasonYear, fmtTime, f1, ord, RISK, FALLBACK_SCORING };
+    etDate, addDays, dayDiff, nbaSeasonYear, fmtTime, f1, ord, RISK, FALLBACK_SCORING,
+    usedScoring, boxFrom, posGroup, espnTeam, nmKey, matchup, vsHistory, tagMatchups, playerValue, moves, scoreboard, getJSON };
   if (typeof module !== 'undefined' && module.exports) module.exports = API; else G.LockCore = API;
 })(typeof window !== 'undefined' ? window : globalThis);

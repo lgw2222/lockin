@@ -1,0 +1,37 @@
+name: Daily data
+on:
+  schedule:
+    - cron: '17 10 * * *'   # 4:17 AM Central, after every West Coast game is final
+  workflow_dispatch:
+permissions:
+  contents: write
+concurrency:
+  group: lockin-daily
+  cancel-in-progress: false
+jobs:
+  daily:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+      # raw box scores are kept between runs here instead of in the repo
+      - uses: actions/cache/restore@v4
+        with:
+          path: data/boxes.json
+          key: boxes-${{ github.run_id }}
+          restore-keys: boxes-
+      - run: node scripts/daily.js
+      - uses: actions/cache/save@v4
+        if: always()
+        with:
+          path: data/boxes.json
+          key: boxes-${{ github.run_id }}
+      - name: Save daily.json
+        run: |
+          git config user.name "lockin-bot"
+          git config user.email "lockin-bot@users.noreply.github.com"
+          git add data/daily.json
+          git diff --cached --quiet || (git commit -m "daily data $(date -u +%F)" && git pull --rebase -q && git push -q)

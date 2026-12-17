@@ -8,6 +8,9 @@ Site: https://lgw2222.github.io/lockin/
 - `index.html` — the app (Lock-ins, Roster, Alerts, Settings tabs; player detail with charts)
 - `core.js` — shared logic: loads Sleeper + ESPN data, scores games, decides lock/pass, builds alerts
 - `scripts/alerts.js` + `.github/workflows/alerts.yml` — Discord alerts while the app is closed
+- `scripts/daily.js` + `.github/workflows/daily.yml` — every morning (4:17 AM Central) rebuilds `data/daily.json`:
+  defense vs G/F/C in the league's scoring, pace, every NBA player's averages/last 14 days/last 15 games,
+  next 14 days of schedule, Sleeper trending. Raw box scores are kept in the Actions cache (`data/boxes.json`, gitignored).
 - `config.json` — league/user/risk/time zone for the Discord bot (no secrets)
 - `sw.js`, `lockin.webmanifest`, `icon-*.png` — phone notifications + install as an app
 
@@ -18,6 +21,21 @@ what he's expected to end the week with if you pass and keep choosing smartly (b
 over his remaining games, using this season's games, weighted toward the last 5, padded with last
 season early on, and a play chance from his injury status). Lock if this game ≥ pass value
 (× 0.9 "Play it safe", × 1.1 "Swing big").
+
+v1.1 matchups: each remaining game gets a multiplier = opponent's fantasy points allowed to his position
+group vs league average (season blended with last 10, shrunk toward average, clipped 0.82–1.2)
+× his own history vs that team (2+ games, ±8% max) × 0.97 on the second night of a back-to-back.
+The pass value uses those multipliers, so a soft schedule ahead means "wait", a tough one means "lock".
+
+## Moves tab (v1.1)
+Free agents in the league ranked by value per game (55% last 14 days + 45% season), plus this-week lock-in
+value, games left / next week, minutes trend, Sleeper trending adds. Add/drop pairs suggested when an FA beats
+one of your bottom 5 by 2+ pts/game (12%+); players 23 and under and injured guys are flagged, never auto-dropped
+(dynasty). Trending adds/drops show who owns them in the league. Daily "Pickup idea" alert when the gain is 3+.
+Sleeper has no public write API, so moves are made in Sleeper.
+
+## Daily data (needed for matchups + Moves)
+After uploading: Actions tab → "Daily data" → Run workflow once (first run takes ~5 min). Then it runs itself every morning.
 
 ## Discord alerts (optional, one-time)
 1. In Discord: Server Settings → Integrations → Webhooks → New Webhook → pick a channel → Copy Webhook URL.
@@ -38,3 +56,4 @@ Alerts: lock/pass call when a starter's game ends, 60-min deadline reminder for 
 
 ## Version
 v1.0 — 2026-10-30 (Claude)
+v1.1 — 2026-12-17 (Claude): matchups/defense model, daily data job, Moves tab (free agents, trending, add/drop), defense table, lineup swap idea

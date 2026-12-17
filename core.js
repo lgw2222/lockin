@@ -303,16 +303,9 @@
     const needTeams = [...new Set(ids.filter(id => !P.m[id][4] && !dailyByName[nmKey(P.m[id][0])] && !R.m[nmKey(P.m[id][0])])
       .map(id => espnTeam(P.m[id][1])).filter(t => t && t !== 'FA' && !R.teams[t]))];
     if (needTeams.length) {
-      let tid = sc.get('espnTeamIds');
-      if (!tid) {
-        tid = {};
-        const tj = await getJSON(`${ESPN_SITE}/teams`).catch(() => null);
-        const tl = tj && tj.sports && tj.sports[0] && tj.sports[0].leagues && tj.sports[0].leagues[0] && tj.sports[0].leagues[0].teams || [];
-        for (const x of tl) if (x.team) tid[x.team.abbreviation] = x.team.id;
-        if (Object.keys(tid).length) sc.set('espnTeamIds', tid);
-      }
+      // ESPN's roster endpoint takes the team abbreviation directly (the /teams list isn't readable from a phone)
       await Promise.all(needTeams.map(async t => {
-        const r = await getJSON(`${ESPN_SITE}/teams/${tid[t] || t.toLowerCase()}/roster`).catch(() => null);
+        const r = await getJSON(`${ESPN_SITE}/teams/${t.toLowerCase()}/roster`).catch(() => null);
         if (!r) return;
         R.teams[t] = 1;
         for (const a of (r.athletes || [])) for (const y of (a.items || [a])) if (y && y.id) R.m[nmKey(y.fullName || y.displayName)] = String(y.id);

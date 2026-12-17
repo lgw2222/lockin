@@ -302,13 +302,14 @@ function meter(p){
   s += `<text x="8" y="9" fill="var(--muted)" font-size="10" font-family="Barlow">0</text><text x="${W-8}" y="9" fill="var(--muted)" font-size="10" text-anchor="end" font-family="Barlow">${Math.round(max)}</text></svg>`;
   return s;
 }
-function gameChip(g, prev){
+function gameChip(g, prev, tgt){
   const b2b = prev && Math.round((new Date(+g.date.slice(0,4),+g.date.slice(4,6)-1,+g.date.slice(6)) - new Date(+prev.date.slice(0,4),+prev.date.slice(4,6)-1,+prev.date.slice(6)))/864e5) === 1;
   const lab = `${dname(g.date)} ${g.home?'vs':'@'} ${esc(g.opp)}`;
-  if (g.state === 'post') return `<span class="g">${lab} · ${g.dnp?'DNP':f1(g.fp)}</span>`;
-  if (g.state === 'in') return `<span class="g live">${lab} · ${f1(g.fp||0)} live</span>`;
+  if (g.state === 'post') return `<span class="g">${lab} · <b style="color:var(--text)">${g.dnp?'DNP':g.fp==null?'–':f1(g.fp)}</b></span>`;
+  if (g.state === 'in') return `<span class="g live">${lab} · ${g.fp==null?'–':f1(g.fp)} live</span>`;
   const mu = g.mu && g.mu.label !== 'avg' ? g.mu.label : '';
-  return `<span class="g${b2b?' b2b':''}${mu?' '+mu:''}">${lab} ${new Date(g.start).toLocaleTimeString('en-US',{hour:'numeric',minute:'2-digit'})}${mu?` · ${mu} D`:''}${b2b?' · back-to-back':''}</span>`;
+  const tg = tgt === undefined ? '' : tgt === null ? ' · counts if no lock' : ` · lock if <b style="color:var(--lock)">${Math.ceil(tgt)}+</b>`;
+  return `<span class="g${b2b?' b2b':''}${mu?' '+mu:''}">${lab} ${new Date(g.start).toLocaleTimeString('en-US',{hour:'numeric',minute:'2-digit'})}${mu?` · ${mu} D`:''}${b2b?' · B2B':''}${tg}</span>`;
 }
 const GRP = { G: 'guards', F: 'forwards', C: 'centers' };
 const ordn = n => C.ord(n);
@@ -328,12 +329,16 @@ function matchupWhy(rest){
 function card(p){
   const a = p.a, [lab, cls, ds] = (STAT[a.status]||STAT.decide)(a);
   const dsAttr = (/out|doubt/i.test(p.injury||'') && !['locked','final'].includes(a.status) && a.status!=='lock') ? 'warn' : ds;
-  const games = p.week.map((g,i) => gameChip(g, i ? p.week[i-1] : null)).join('');
+  const tg = a.targets || {};
+  const games = p.week.map((g,i) => gameChip(g, i ? p.week[i-1] : null, g.state === 'pre' && a.sample && a.status !== 'locked' ? (g.id in tg ? tg[g.id] : undefined) : undefined)).join('');
+  const st = a.stats, wkDone = p.week.filter(g => g.state === 'post');
+  const statLine = `<div class="meta" style="margin-top:8px">${st ? `Season avg <b style="color:var(--text)">${f1(st.avg)}</b> · Last 5 <b style="color:var(--text)">${f1(st.l5)}</b> · High ${f1(st.hi)}` : 'No season stats found yet'}${wkDone.length ? ` · This week: <b style="color:var(--text)">${wkDone.map(g => g.dnp ? 'DNP' : g.fp == null ? '–' : f1(g.fp)).join(', ')}</b>` : ''}</div>`;
   let big = '', ctx = '', why = '', dl = '';
   if (a.status === 'waiting'){
     big = a.expectedWeek != null ? `${f1(a.expectedWeek)}<small>expected</small>` : '–';
     ctx = `${p.week.length} game${p.week.length>1?'s':''} this week<br>first: <b>${tm(p.week[0].start)}</b>`;
-    why = (a.stats ? `Averaging <b>${f1(a.stats.avg)}</b> this season (last 5: ${f1(a.stats.l5)}). The more games he has, the pickier you can be.` : 'No games yet this season to go on.') + matchupWhy(p.week);
+    const plan = p.week.filter(g => g.state === 'pre').map(g => tg[g.id] == null ? `${dname(g.date)} counts if you never lock` : `${dname(g.date)}: lock if ${Math.ceil(tg[g.id])}+`);
+    why = (a.sample && plan.length ? `<b>Lock plan:</b> ${plan.join(' · ')}. ` : '') + (a.stats ? 'The more games he has left, the higher the bar.' : 'No games yet this season to go on.') + matchupWhy(p.week);
   } else if (a.status === 'nogames'){
     big = '0'; why = 'His team doesn\u2019t play this week. Swap him for a bench player who does.';
   } else if (a.status === 'locked'){
@@ -366,7 +371,7 @@ function card(p){
     <div class="top">${p.espnId?`<img class="hs" alt="" loading="lazy" src="${head(p.espnId)}">`:'<span class="hs"></span>'}
       <div class="who"><div class="nm">${esc(p.name)}</div><div class="meta">${esc(p.pos)} · ${esc(p.team)}${p.injury?` · <span class="inj">${esc(p.injury)}</span>`:''}</div></div>
       <span class="chip ${cls}">${lab}</span></div>
-    <div class="mid"><div class="big">${big}</div><div class="ctx">${ctx}</div></div>
+    <div class="mid"><div class="big">${big}</div><div class="ctx">${ctx}</div></div>${statLine}
     ${['lock','pass','live','decide','final','waiting'].includes(a.status) ? meter(p) : ''}
     <p class="why">${why}</p>
     ${games ? `<div class="left">${games}</div>` : ''}${dl}</article>`;
@@ -426,7 +431,7 @@ function faRow(v, extra){
 }
 function movesView(){
   const M = D.moves;
-  if (!M) return `<h2>Moves</h2><div class="note"><b>Free agents need the daily data file.</b> It\u2019s built every morning by the "Daily data" GitHub action. To get it right now: GitHub → lockin repo → Actions → Daily data → Run workflow, then refresh here in a few minutes.</div>${trendingView(null)}`;
+  if (!M || M.noDaily) return `<h2>Moves</h2><div class="note"><b>Free agents need the daily data file.</b> It\u2019s built every morning by the "Daily data" GitHub action. To get it right now: GitHub → lockin repo → Actions → Daily data → Run workflow, then refresh here in a few minutes. Until then, here\u2019s what\u2019s trending and who\u2019s available.</div>${trendingView(M)}`;
   const posOk = v => MV.pos === 'All' || v.group === MV.pos;
   const key = { ros: v => v.ros, week: v => v.week, l14: v => v.s.l14n >= 2 ? v.s.l14 : 0, adds: v => v.adds * 1000 + v.ros }[MV.sort];
   const list = M.fas.filter(posOk).sort((a,b) => key(b) - key(a));

@@ -11,7 +11,8 @@
   const FALLBACK_SCORING = { pts: 0.5, reb: 1, ast: 1, stl: 2, blk: 2, to: -1, tpm: 0.5, dd: 1, td: 2 };
   const S2E = { NOP: 'NO', NYK: 'NY', UTA: 'UTAH', WAS: 'WSH', GSW: 'GS', SAS: 'SA', PHO: 'PHX' };
   const RISK = { safe: 0.9, balanced: 1, gamble: 1.1 };
-  const B2B = 0.97; // second night of a back-to-back
+  const B2B = 0.97;
+  const LOGK = ['MIN', 'PTS', 'REB', 'AST', 'STL', 'BLK', 'TO', 'TPM', 'TPA', 'FGM', 'FGA', 'FTM', 'FTA', 'OREB', 'DREB', 'PF']; // second night of a back-to-back
   // G / F / C from "PG/SG", "SF/PF", "PF/C", "G-F", "C" … (first listed spot wins)
   function posGroup(pos) {
     const s = String(pos || '').toUpperCase().split(/[\/\-, ]/)[0] || '';
@@ -119,6 +120,7 @@
       const labels = s.labels || s.names || [];
       for (const a of (s.athletes || [])) {
         const id = a.athlete && String(a.athlete.id); if (!id) continue;
+        (out._n = out._n || {})[nmKey(a.athlete.displayName || a.athlete.shortName)] = id;
         out[id] = (a.didNotPlay || !(a.stats || []).length) ? { dnp: true, reason: a.reason || '' } : { box: boxFrom(labels, a.stats) };
       }
     }
@@ -211,6 +213,12 @@
     const pre = wk.filter(g => g.state === 'pre');
     a.expectedWeek = S && wk.length ? passValue(S, plays(pre), mults(pre)) : null;
     a.matchAvg = pre.length ? pre.reduce((s, g) => s + (g.m || 1), 0) / pre.length : null;
+    // lock target for each game not played yet: lock that game if he scores at least this
+    // (= what the games after it are worth). Last game has no target: it counts.
+    a.targets = {};
+    if (S) { const risk2 = RISK[ctx.risk] || 1;
+      pre.forEach((g, i) => { const after = pre.slice(i + 1);
+        a.targets[g.id] = after.length ? Math.round(passValue(S, after.map((x, j) => playChance(p.injury, j + 1)), mults(after)) * risk2 * 10) / 10 : null; }); }
     const lock = ctx.locks && ctx.locks[p.sid];
     if (lock) { Object.assign(a, { status: 'locked', score: lock.fp, lockedBy: lock.by }); return a; }
     if (!wk.length) { a.status = 'nogames'; return a; }
@@ -287,18 +295,29 @@
     try { const [ad, dr] = await Promise.all([trend('add'), trend('drop')]); trending = { add: ad, drop: dr, live: true }; }
     catch (e) { if (daily && daily.trending) trending = daily.trending; }
 
-    // ESPN ids by name (only if Sleeper doesn't carry them)
+    // ESPN ids: Sleeper's NBA list usually doesn't carry them, so match by name against
+    // (1) the daily file, (2) ESPN team rosters (cached for the day), (3) this week's box scores.
     const ids = (roster.players || []).filter(id => P.m[id]);
-    let E = null;
-    if (ids.some(id => !P.m[id][4] && !dailyByName[nmKey(P.m[id][0])])) {
-      E = sc.get('espnIds');
-      if (!E || E.day !== P.day) {
-        const f = { filterActive: { value: true }, limit: 1500 };
-        const list = await getJSON(`https://lm-api-reads.fantasy.espn.com/apis/v3/games/fba/seasons/${nbaSeasonYear()}/players?scoringPeriodId=0&view=players_wl`,
-          { headers: { 'X-Fantasy-Filter': JSON.stringify(f) } }, 30000).catch(() => []);
-        E = { day: P.day, m: {} }; for (const x of list) E.m[nmKey(x.fullName)] = String(x.id);
-        sc.set('espnIds', E);
+    const R = sc.get('espnRoster') || { day: '', m: {}, teams: {} };
+    if (R.day !== P.day) { R.day = P.day; R.m = {}; R.teams = {}; }
+    const needTeams = [...new Set(ids.filter(id => !P.m[id][4] && !dailyByName[nmKey(P.m[id][0])] && !R.m[nmKey(P.m[id][0])])
+      .map(id => espnTeam(P.m[id][1])).filter(t => t && t !== 'FA' && !R.teams[t]))];
+    if (needTeams.length) {
+      let tid = sc.get('espnTeamIds');
+      if (!tid) {
+        tid = {};
+        const tj = await getJSON(`${ESPN_SITE}/teams`).catch(() => null);
+        const tl = tj && tj.sports && tj.sports[0] && tj.sports[0].leagues && tj.sports[0].leagues[0] && tj.sports[0].leagues[0].teams || [];
+        for (const x of tl) if (x.team) tid[x.team.abbreviation] = x.team.id;
+        if (Object.keys(tid).length) sc.set('espnTeamIds', tid);
       }
+      await Promise.all(needTeams.map(async t => {
+        const r = await getJSON(`${ESPN_SITE}/teams/${tid[t] || t.toLowerCase()}/roster`).catch(() => null);
+        if (!r) return;
+        R.teams[t] = 1;
+        for (const a of (r.athletes || [])) for (const y of (a.items || [a])) if (y && y.id) R.m[nmKey(y.fullName || y.displayName)] = String(y.id);
+      }));
+      sc.set('espnRoster', R);
     }
     const scoring = usedScoring(league.scoring_settings || {}) || FALLBACK_SCORING;
 
@@ -313,7 +332,7 @@
     const season = nbaSeasonYear(dateObj(wkStart));
     const boxCache = {};
     const getBox = async g => {
-      const k = 'box:' + g.id;
+      const k = 'box2:' + g.id;
       if (g.state === 'post') { const c = sc.get(k); if (c) return c; }
       if (!boxCache[g.id]) boxCache[g.id] = boxScore(g.id).then(b => { if (g.state === 'post') sc.set(k, b); return b; }).catch(() => ({}));
       return boxCache[g.id];
@@ -328,12 +347,17 @@
 
     const players = await Promise.all(ids.map(async sid => {
       const [name, team, pos, injury, espnFromSleeper, age, yrs] = P.m[sid];
-      const espnId = espnFromSleeper || dailyByName[nmKey(name)] || (E && E.m[nmKey(name)]) || '';
-      const dp = daily && daily.players && daily.players[espnId];
-      const group = posGroup((dp && dp.p) || pos);
+      let espnId = espnFromSleeper || dailyByName[nmKey(name)] || R.m[nmKey(name)] || '';
       const et = espnTeam(team);
       const games = boards.filter(g => g.teams.some(t => t.abbr === et)).sort((a, b) => a.start - b.start);
-      const [cur, prev] = espnId ? await Promise.all([logCached(espnId, season, 30), logCached(espnId, season - 1, -1)]) : [[], []];
+      if (!espnId) for (const g of games.filter(x => x.state !== 'pre')) { const b = await getBox(g); if (b._n && b._n[nmKey(name)]) { espnId = b._n[nmKey(name)]; break; } }
+      const dp = daily && daily.players && daily.players[espnId];
+      const group = posGroup((dp && dp.p) || pos);
+      // season log: daily file first (always works), ESPN's game log as backup
+      const fromDaily = daily && daily.logs && daily.logs[espnId] ? daily.logs[espnId].map(x => {
+        const b = {}; LOGK.forEach((k, i) => b[k] = x[3 + i] || 0);
+        return { id: x[0] + x[1], date: x[0], opp: x[1], home: !!x[2], result: '', box: b }; }) : null;
+      const [cur, prev] = espnId ? await Promise.all([fromDaily || logCached(espnId, season, 30), logCached(espnId, season - 1, -1)]) : [[], []];
       const curHist = cur.filter(g => g.date < wkStart);
       const week = await Promise.all(games.map(async g => {
         const mt = g.teams.find(t => t.abbr === et), op = g.teams.find(t => t.abbr !== et) || {};
@@ -415,7 +439,11 @@
   }
 
   function moves(D) {
-    if (!D.daily) return null;
+    if (!D.daily) {
+      const row = ([sid, n]) => { const q = D.allPlayers[sid]; return q ? { sid, n, name: q[0], team: q[1], pos: q[2], injury: q[3], owner: D.ownerOf[sid] || null, v: null } : null; };
+      return { noDaily: true, fas: [], mine: [], drops: [], pairs: [],
+        trendAdd: D.trending.add.map(row).filter(Boolean).slice(0, 25), trendDrop: D.trending.drop.map(row).filter(Boolean).slice(0, 15) };
+    }
     const now = Date.now(), fas = [], mine = [];
     for (const sid in D.allPlayers) {
       const own = D.ownerOf[sid];

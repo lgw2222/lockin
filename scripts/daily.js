@@ -134,6 +134,24 @@ async function summary(g, names) {
       lastDate: gl[gl.length - 1][0], last: gl.slice(-15).map(x => [x[0], x[1], x[2], x[3]]) };
   }
 
+  // 3b) full season logs (box stats) for every player on a roster in the league — the app's lock-in math uses these
+  const logs = {};
+  try {
+    const [rosters, sp] = await Promise.all([get(`${SLEEPER}/league/${cfg.leagueId}/rosters`), get(`${SLEEPER}/players/nba`)]);
+    const byName = {}; for (const id in store.names) byName[C.nmKey(store.names[id][0])] = id;
+    const want = new Set();
+    for (const r of rosters) for (const sid of [].concat(r.players || [], r.reserve || [], r.taxi || [])) {
+      const q = sp[sid]; if (!q) continue;
+      const eid = (q.espn_id && P[String(q.espn_id)]) ? String(q.espn_id) : byName[C.nmKey(q.full_name)];
+      if (eid) want.add(eid);
+    }
+    for (const [gid, g] of list) for (const id in g.p) if (want.has(id)) {
+      const [side, ...v] = g.p[id];
+      (logs[id] = logs[id] || []).push([g.d, side ? g.a : g.h, side, ...v]);
+    }
+    console.log(`logs for ${Object.keys(logs).length} rostered players`);
+  } catch (e) { console.log('logs failed:', e.message); }
+
   // 4) next 14 days of games
   const ahead = (await pool(dayList(today, C.addDays(today, 13)), 4, games)).filter(Boolean).flat();
   const schedule = {};
@@ -147,7 +165,7 @@ async function summary(g, names) {
   } catch (e) { console.log('trending failed:', e.message); }
 
   const out = { updated: new Date().toISOString(), day: today, season, through: store.through, games: list.length,
-    scoring, league: Object.fromEntries(Object.entries(lg).map(([k, v]) => [k, r1(v)])), teams, players, schedule, trending };
+    scoring, league: Object.fromEntries(Object.entries(lg).map(([k, v]) => [k, r1(v)])), teams, players, logs, schedule, trending };
   fs.writeFileSync(OUT, JSON.stringify(out));
   console.log(`wrote daily.json: ${list.length} games, ${Object.keys(players).length} players, ${Object.keys(schedule).length} schedule days`);
 })().catch(e => { console.error(e); process.exit(1); });

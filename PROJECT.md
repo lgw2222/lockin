@@ -57,3 +57,4 @@ Alerts: lock/pass call when a starter's game ends, 60-min deadline reminder for 
 ## Version
 v1.0 — 2026-10-30 (Claude)
 v1.1 — 2026-12-17 (Claude): matchups/defense model, daily data job, Moves tab (free agents, trending, add/drop), defense table, lineup swap idea
+v1.2 — 2026-12-17 (Claude): fixed ESPN id matching (Sleeper NBA has no espn_id; the old ESPN fantasy lookup failed, causing 0 pts / NaN / "not enough games"); now matches by name via daily file, ESPN team rosters, then box scores. Season logs come from daily.json "logs" (all league-rostered players). Cards show season avg, last 5, this week's scores and a lock target ("lock if X+") for each game left. Moves shows trending before daily data exists.

@@ -173,7 +173,7 @@ code{background:var(--court2);padding:1px 5px;border-radius:5px;font-size:13px}
 </div></nav>
 <div class="sheet" id="sheet" onclick="if(event.target===this)closeSheet()"><div class="panel" id="panel" role="dialog" aria-modal="true"></div></div>
 <div class="toast" id="toast" role="status"></div>
-<script src="core.js?v=1.2.1"></script>
+<script src="core.js?v=1.3"></script>
 <script>
 'use strict';
 const C = window.LockCore;
@@ -364,8 +364,10 @@ function card(p){
       if (a.b2b) why += ' Heads up: there\u2019s a back-to-back coming.';
       if (/out|doubt|quest/i.test(p.injury||'')) why += ` He\u2019s listed <b>${esc(p.injury)}</b>, which drags the pass value down.`;
     } else why = esc(a.note || '');
-    dl = `<div class="dl"><span class="t">Lock by <b>${tm(a.deadline)}</b> (${until(a.deadline)})</span><button class="btn${a.status==='lock'?' pri':''}" onclick="event.stopPropagation();setLock('${p.sid}',true)">I locked it</button></div>`;
+    dl = `<div class="dl"><span class="t">Lock by <b>${tm(a.deadline)}</b> (${until(a.deadline)})</span></div>
+      <div class="dl" style="justify-content:flex-end;margin-top:8px">${sleeperBtn(a.status==='lock'?' pri':'')}<button class="btn" onclick="event.stopPropagation();setLock('${p.sid}',true)">I locked it</button></div>`;
   }
+  if (!dl && ['waiting','live','decide'].includes(a.status)) dl = `<div class="dl" style="justify-content:flex-end">${sleeperBtn('')}</div>`;
   if (a.status === 'locked' && a.lockedBy === 'me') dl = `<div class="dl"><span class="t"></span><button class="btn" onclick="event.stopPropagation();setLock('${p.sid}',false)">Undo</button></div>`;
   return `<article class="card" data-s="${dsAttr}" onclick="openPlayer('${p.sid}')">
     <div class="top">${p.espnId?`<img class="hs" alt="" loading="lazy" src="${head(p.espnId)}">`:'<span class="hs"></span>'}
@@ -421,6 +423,12 @@ function defenseTable(){
 /* ---------- Moves: free agents, trending, add/drop ---------- */
 let MV = { pos: 'All', sort: 'ros', show: 15 };
 const sleeperLeague = () => `https://sleeper.com/leagues/${CFG.leagueId}/players`;
+// opens the Sleeper app (Android: straight into the app; elsewhere: sleeper.com, which the app also claims)
+function sleeperLink(path){
+  const web = `https://sleeper.com/leagues/${CFG.leagueId}/${path||'matchup'}`;
+  return /android/i.test(navigator.userAgent) ? `intent://${web.replace('https://','')}#Intent;scheme=https;package=com.sleeperbot;S.browser_fallback_url=${encodeURIComponent(web)};end` : web;
+}
+const sleeperBtn = (cls) => `<a class="btn${cls||''}" style="text-decoration:none" href="${sleeperLink('matchup')}" onclick="event.stopPropagation()">Open Sleeper</a>`;
 function faRow(v, extra){
   const st = v.s, hot = st.l14n >= 3 && st.l14 > st.avg * 1.12, mins = v.minTrend >= 3;
   const tags = [v.injury?`<span class="tag t-tough">${esc(v.injury)}</span>`:'', hot?'<span class="tag t-hot">Hot</span>':'', mins?`<span class="tag t-info">+${f1(v.minTrend)} min</span>`:'',
@@ -444,7 +452,7 @@ function movesView(){
     : '<div class="empty">No clear upgrade on the wire right now. Your lowest guys are still better than what\u2019s out there.</div>';
   const drops = M.drops.map(v => faRow(v, `${v.young?' <span class="tag t-info">Young: dynasty hold?</span>':''}${v.hurt?' <span class="tag t-tough">Hurt: stash?</span>':''}`)).join('');
   return `<h2>Suggested moves</h2><p class="sub">Free agents in your league who beat your weakest players, based on the last 14 days plus season average in your scoring. Make the move in Sleeper.</p>
-    ${pairs}<a class="btn" style="display:inline-block;text-decoration:none;margin-bottom:6px" href="${sleeperLeague()}" target="_blank" rel="noopener">Open Sleeper</a>
+    ${pairs}<a class="btn" style="display:inline-block;text-decoration:none;margin-bottom:6px" href="${sleeperLink('players')}">Open Sleeper</a>
     <h2>Best free agents</h2>
     <div class="chips">${['All','G','F','C'].map(x => ch('pos', x, x==='All'?'All':GRP[x][0].toUpperCase()+GRP[x].slice(1))).join('')}</div>
     <div class="chips">${ch('sort','ros','Best value')}${ch('sort','week','This week')}${ch('sort','l14','Last 14 days')}${ch('sort','adds','Trending')}</div>
@@ -475,7 +483,7 @@ function openFA(sid){
     <h2>Games left this week</h2><div class="left">${v.left.map((g,i) => gameChip({ ...g, state:'pre' }, i?{date:v.left[i-1].date}:null)).join('') || '<span class="g">None</span>'}</div>
     ${v.left.some(g=>g.mu)?`<p class="why">${v.left.map(g=>muLine(g)).join('<br>')}</p>`:''}
     <p class="why">${v.nextWeek} game${v.nextWeek===1?'':'s'} next week.${v.adds?` Added in ${v.adds.toLocaleString()} Sleeper leagues in the last day.`:''}</p>
-    ${!v.owner ? `<div style="margin-top:14px"><a class="btn pri" style="text-decoration:none;display:inline-block" href="${sleeperLeague()}" target="_blank" rel="noopener">Add him in Sleeper</a></div>` : ''}`;
+    ${!v.owner ? `<div style="margin-top:14px"><a class="btn pri" style="text-decoration:none;display:inline-block" href="${sleeperLink('players')}">Add him in Sleeper</a></div>` : ''}`;
   $('#sheet').classList.add('on'); document.body.style.overflow = 'hidden';
 }
 
@@ -515,7 +523,8 @@ function openPlayer(sid){
       return `<h2 style="margin-top:6px">${old.length ? 'Recent games' : 'Every game this season'}</h2>${barChart(old.concat(p.cur), s ? s.avg : (ps ? ps.avg : 0), a.cand && a.cand.id)}
       <p class="legend">Blue bars beat his ${s ? 'season' : 'last-season'} average (dashed line).${old.length ? ' Faded bars are from last season, left of the dotted line.' : ''}${a.cand ? ' Green is the game you can lock now.' : ''}</p>`; })()}
     ${a.sample ? `<h2>How often he scores what</h2>${histogram(a.sample)}<p class="legend">Fantasy points per game, in 5-point ranges${ps && (!s || s.n < 20) ? ' — includes last season while this season\u2019s sample is small' : ''}.</p>` : ''}
-    <h2>This week</h2><div class="left">${p.week.map((g,i)=>gameChip(g, i?p.week[i-1]:null)).join('') || '<span class="g">No games</span>'}</div>
+    <div style="margin-top:12px">${sleeperBtn(' pri')}</div>
+    <h2>This week</h2><div class="left">${p.week.map((g,i)=>gameChip(g, i?p.week[i-1]:null, g.state === 'pre' && a.targets && g.id in a.targets ? a.targets[g.id] : undefined)).join('') || '<span class="g">No games</span>'}</div>
     ${p.week.some(g => g.mu || g.vs) ? `<h2>Matchups</h2><div class="tbl"><table><tr><th>Game</th><th>Defense</th><th>Rank</th><th>His avg vs them</th><th>Effect</th></tr>
       ${p.week.map(g => `<tr><td>${dname(g.date)} ${g.home?'vs':'@'} ${esc(g.opp)}${g.b2b?' <span class="tag t-avg">B2B</span>':''}</td><td>${g.mu?muTag(g.mu):'–'}</td><td>${g.mu?ordn(g.mu.rank)+' easiest':'–'}</td><td>${g.vs?`${f1(g.vs.avg)} (${g.vs.n})`:'–'}</td><td>${pctTxt(g.m)}</td></tr>`).join('')}</table></div>
       <p class="legend">Rank is vs ${GRP[p.group]||'his position'}: 1st = gives up the most fantasy points. Effect = how much the call bumps his expected score for that game (defense, his history vs them, back-to-backs).</p>` : ''}
